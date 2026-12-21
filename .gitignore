@@ -1,0 +1,13 @@
+# 构建输出
+dist/
+*.exe
+*.pdb
+*.log
+
+# 本地/测试产物
+docs/
+selftest_*/
+*.user
+.vs/
+bin/
+obj/
