@@ -479,8 +479,8 @@ namespace HZHouse
         private int _page = -1;
 
         // 常规
-        private readonly List<PillButton> _resPills = new List<PillButton>();
-        private readonly List<int[]> _resVals = new List<int[]>();
+        private ResolutionDropdown _resCombo;
+        private bool _resSyncing;
         private ToggleSwitch _fitToggle, _fullToggle;
         private PillButton _cadBtn;
         private Label _cadHint;
@@ -703,21 +703,20 @@ namespace HZHouse
 
             Rectangle scr = Screen.FromControl(this).Bounds;
             int sw = scr.Width, sh = scr.Height;
-            int[][] vals = new int[][] { new int[] { sw, sh }, new int[] { 1920, 1080 }, new int[] { 1600, 900 }, new int[] { 1366, 768 }, new int[] { 1280, 720 } };
-            string[] labels = new string[] { "当前显示器", "1920×1080", "1600×900", "1366×768", "1280×720" };
-            int[] widths = new int[] { 104, 104, 96, 96, 96 };
-            int x = 20;
-            for (int i = 0; i < vals.Length; i++)
+            _resCombo = new ResolutionDropdown();
+            _resCombo.Location = new Point(20, 118);
+            _resCombo.Size = new Size(300, 40);
+            _resCombo.Options.AddRange(BuildResolutionOptions(sw, sh, _main.ResWidth, _main.ResHeight));
+            _resCombo.SelectedIndexChanged += delegate
             {
-                int[] vv = vals[i];
-                PillButton pb = new PillButton(labels[i], PillButton.Style.Ghost, widths[i], 32);
-                pb.Location = new Point(x, 122);
-                pb.Click += delegate { SelectResolution(vv[0], vv[1]); };
-                c1.Controls.Add(pb);
-                _resPills.Add(pb);
-                _resVals.Add(vv);
-                x += widths[i] + 8;
-            }
+                if (_resSyncing) return;
+                ResolutionOption opt = _resCombo.Selected;
+                if (opt != null) SelectResolution(opt.W, opt.H);
+            };
+            c1.Controls.Add(_resCombo);
+            Label lres = MakeLabel("按本机屏幕 " + sw + "×" + sh + " 筛选 · 只列常用分辨率", 8.4f, FontStyle.Regular, UiKit.SubText);
+            lres.Location = new Point(332, 129);
+            c1.Controls.Add(lres);
 
             _fitToggle = AddToggleRow(c1, 176, "适应窗口（自动缩放）", "自动缩放虚拟桌面画面到窗口大小");
             _fitToggle.Checked = _main.FitEnabled;
@@ -924,7 +923,7 @@ namespace HZHouse
             }
             if (idx == 0)
             {
-                RefreshResolutionPills();
+                RefreshResolutionSelection();
                 _fitToggle.Checked = _main.FitEnabled;
                 _fullToggle.Checked = _main.FullscreenOn;
                 bool conn = _main.IsConnected;
@@ -936,22 +935,58 @@ namespace HZHouse
             else if (idx == 1) RefreshHotkeyRows();
         }
 
-        private void RefreshResolutionPills()
+        private void RefreshResolutionSelection()
         {
+            if (_resCombo == null) return;
             int cw = _main.ResWidth, ch = _main.ResHeight;
-            bool selected = false;
-            for (int i = 0; i < _resPills.Count; i++)
+            int idx = -1;
+            for (int i = 0; i < _resCombo.Options.Count; i++)
             {
-                bool match = !selected && _resVals[i][0] == cw && _resVals[i][1] == ch;
-                if (match) selected = true;
-                _resPills[i].Kind = match ? PillButton.Style.Primary : PillButton.Style.Ghost;
+                if (_resCombo.Options[i].W == cw && _resCombo.Options[i].H == ch) { idx = i; break; }
             }
+            _resSyncing = true;
+            try { _resCombo.SelectedIndex = idx; } finally { _resSyncing = false; }
         }
 
         private void SelectResolution(int w, int h)
         {
             _main.SetResolutionFromSettings(w, h, this);
-            RefreshResolutionPills();
+            RefreshResolutionSelection();
+        }
+
+        private static bool HasRes(List<ResolutionOption> list, int w, int h)
+        {
+            for (int i = 0; i < list.Count; i++) if (list[i].W == w && list[i].H == h) return true;
+            return false;
+        }
+
+        // 先检测实际屏幕，再列出不超过屏幕大小的常用分辨率（含本机屏幕本身与当前设置值）
+        private static List<ResolutionOption> BuildResolutionOptions(int screenW, int screenH, int curW, int curH)
+        {
+            List<ResolutionOption> list = new List<ResolutionOption>();
+            list.Add(new ResolutionOption { W = screenW, H = screenH, Note = "本机屏幕" });
+            int[][] commons = new int[][]
+            {
+                new int[] { 1024, 768 }, new int[] { 1280, 720 }, new int[] { 1280, 800 }, new int[] { 1280, 1024 },
+                new int[] { 1366, 768 }, new int[] { 1440, 900 }, new int[] { 1600, 900 }, new int[] { 1600, 1200 },
+                new int[] { 1680, 1050 }, new int[] { 1920, 1080 }, new int[] { 1920, 1200 }, new int[] { 2048, 1152 },
+                new int[] { 2560, 1440 }, new int[] { 2560, 1600 }, new int[] { 2880, 1620 }, new int[] { 3200, 1800 },
+                new int[] { 3440, 1440 }, new int[] { 3840, 2160 }
+            };
+            foreach (int[] r in commons)
+            {
+                if (r[0] > screenW || r[1] > screenH) continue;
+                if (HasRes(list, r[0], r[1])) continue;
+                list.Add(new ResolutionOption { W = r[0], H = r[1] });
+            }
+            if (curW > 0 && curH > 0 && !HasRes(list, curW, curH)) list.Add(new ResolutionOption { W = curW, H = curH, Note = "当前设置" });
+            list.Sort(delegate(ResolutionOption a, ResolutionOption b)
+            {
+                int c = (a.W * a.H).CompareTo(b.W * b.H);
+                if (c != 0) return c;
+                return a.W.CompareTo(b.W);
+            });
+            return list;
         }
 
         private static List<string> HotkeyParts(Hotkey hk)
@@ -1073,6 +1108,308 @@ namespace HZHouse
         {
             _captureRow = -1;
             base.OnFormClosed(e);
+        }
+    }
+
+    // ===== 分辨率下拉框（先检测实际屏幕，按屏幕大小筛选常用分辨率） =====
+
+    internal sealed class ResolutionOption
+    {
+        public int W, H;
+        public string Note; // 例如 "本机屏幕" / "当前设置"
+    }
+
+    internal sealed class ResolutionDropdown : Control
+    {
+        public readonly List<ResolutionOption> Options = new List<ResolutionOption>();
+        private int _index = -1;
+        private bool _hover, _open;
+        private ResolutionPopup _popup;
+        public event EventHandler SelectedIndexChanged;
+
+        public ResolutionDropdown()
+        {
+            SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.SupportsTransparentBackColor | ControlStyles.Selectable, true);
+            BackColor = Color.White;
+            Font = UiKit.UIFont(10.5f, FontStyle.Bold);
+            Cursor = Cursors.Hand;
+            TabStop = true;
+            Size = new Size(300, 40);
+        }
+
+        public int SelectedIndex
+        {
+            get { return _index; }
+            set
+            {
+                if (_index == value) return;
+                _index = value;
+                Invalidate();
+                EventHandler h = SelectedIndexChanged;
+                if (h != null) h(this, EventArgs.Empty);
+            }
+        }
+
+        public ResolutionOption Selected
+        {
+            get { return _index >= 0 && _index < Options.Count ? Options[_index] : null; }
+        }
+
+        public static string AspectText(int w, int h)
+        {
+            if (h <= 0 || w <= 0) return "";
+            double r = (double)w / h;
+            if (Math.Abs(r - 16.0 / 9) < 0.015) return "16:9";
+            if (Math.Abs(r - 16.0 / 10) < 0.015) return "16:10";
+            if (Math.Abs(r - 4.0 / 3) < 0.015) return "4:3";
+            if (Math.Abs(r - 5.0 / 4) < 0.015) return "5:4";
+            if (Math.Abs(r - 21.0 / 9) < 0.08) return "21:9";
+            int a = w, b = h;
+            while (b != 0) { int tt = a % b; a = b; b = tt; }
+            return (w / a) + ":" + (h / a);
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            UiKit.HiQ(e.Graphics);
+            e.Graphics.Clear(BackColor);
+            bool active = _open || _hover || Focused;
+            RectangleF r = new RectangleF(0.5f, 0.5f, Width - 1f, Height - 1f);
+            using (GraphicsPath p = UiKit.RoundRect(r, 8f))
+            {
+                using (SolidBrush b = new SolidBrush(_open ? Color.FromArgb(247, 251, 255) : (_hover ? Color.FromArgb(250, 252, 255) : Color.White)))
+                    e.Graphics.FillPath(b, p);
+                using (Pen pen = new Pen(active ? UiKit.Accent : UiKit.GhostBorder, 1f)) e.Graphics.DrawPath(pen, p);
+            }
+            ResolutionOption o = Selected;
+            string main = o != null ? (o.W + " × " + o.H) : "选择分辨率";
+            using (StringFormat sf = new StringFormat())
+            {
+                sf.LineAlignment = StringAlignment.Center;
+                sf.FormatFlags = StringFormatFlags.NoWrap;
+                using (SolidBrush b = new SolidBrush(o != null ? UiKit.Text : UiKit.SubText))
+                    e.Graphics.DrawString(main, Font, b, new RectangleF(14, 0, Width - 126, Height), sf);
+            }
+            using (Font icon = UiKit.IconFont(8.5f))
+            using (StringFormat cf = new StringFormat())
+            {
+                cf.Alignment = StringAlignment.Center;
+                cf.LineAlignment = StringAlignment.Center;
+                UiKit.DrawCentered(e.Graphics, "\uE70D", icon, active ? UiKit.Accent : UiKit.SubText, new RectangleF(Width - 32, 0, 20, Height), cf);
+            }
+            if (o != null)
+            {
+                using (Font small = UiKit.UIFont(8.5f, FontStyle.Regular))
+                {
+                    float right = Width - 38;
+                    string ratio = AspectText(o.W, o.H);
+                    if (ratio.Length > 0)
+                    {
+                        using (StringFormat rf = new StringFormat())
+                        {
+                            rf.Alignment = StringAlignment.Far;
+                            rf.LineAlignment = StringAlignment.Center;
+                            rf.FormatFlags = StringFormatFlags.NoWrap;
+                            using (SolidBrush b = new SolidBrush(UiKit.SubText))
+                                e.Graphics.DrawString(ratio, small, b, new RectangleF(right - 48, 0, 48, Height), rf);
+                        }
+                        right -= 56;
+                    }
+                    if (!string.IsNullOrEmpty(o.Note))
+                    {
+                        SizeF sz = e.Graphics.MeasureString(o.Note, small);
+                        float cw = (float)Math.Ceiling(sz.Width) + 12f;
+                        RectangleF cr = new RectangleF(right - cw, (Height - 21) / 2f, cw, 21f);
+                        using (GraphicsPath cp = UiKit.RoundRect(cr, 5f))
+                        using (SolidBrush cb = new SolidBrush(UiKit.AccentSoft)) e.Graphics.FillPath(cb, cp);
+                        using (StringFormat csf = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center, FormatFlags = StringFormatFlags.NoWrap })
+                        using (SolidBrush cb = new SolidBrush(UiKit.AccentText))
+                            e.Graphics.DrawString(o.Note, small, cb, cr, csf);
+                    }
+                }
+            }
+        }
+
+        protected override void OnMouseEnter(EventArgs e) { _hover = true; Invalidate(); base.OnMouseEnter(e); }
+        protected override void OnMouseLeave(EventArgs e) { if (!_open) _hover = false; Invalidate(); base.OnMouseLeave(e); }
+        protected override void OnMouseDown(MouseEventArgs e)
+        {
+            base.OnMouseDown(e);
+            if (e.Button == MouseButtons.Left) { Focus(); TogglePopup(); }
+        }
+        protected override void OnKeyDown(KeyEventArgs e)
+        {
+            base.OnKeyDown(e);
+            if (e.KeyCode == Keys.Down || e.KeyCode == Keys.Enter || e.KeyCode == Keys.Space) { TogglePopup(); e.Handled = true; }
+        }
+        protected override void OnGotFocus(EventArgs e) { base.OnGotFocus(e); Invalidate(); }
+        protected override void OnLostFocus(EventArgs e) { base.OnLostFocus(e); Invalidate(); }
+
+        public void TogglePopup()
+        {
+            if (_popup != null) { _popup.Close(); return; }
+            if (Options.Count == 0) return;
+            ResolutionPopup popup = new ResolutionPopup(this);
+            int w = Width;
+            int h = ResolutionPopup.Pad * 2 + Options.Count * ResolutionPopup.RowH;
+            Rectangle wa = Screen.FromControl(this).WorkingArea;
+            Point tl = PointToScreen(new Point(0, 0));
+            int x = Math.Max(wa.Left, Math.Min(tl.X, wa.Right - w));
+            int y = tl.Y + Height + 4;
+            if (y + h > wa.Bottom) y = tl.Y - h - 4;
+            if (y < wa.Top) y = wa.Top;
+            popup.Bounds = new Rectangle(x, y, w, h);
+            _popup = popup;
+            popup.FormClosed += delegate { if (_popup == popup) { _popup = null; _open = false; _hover = false; Invalidate(); } };
+            _open = true;
+            Invalidate();
+            Form owner = FindForm();
+            if (owner != null) popup.Show(owner); else popup.Show();
+        }
+
+        internal void PickIndex(int idx)
+        {
+            if (idx < 0 || idx >= Options.Count) return;
+            SelectedIndex = idx;
+        }
+    }
+
+    internal sealed class ResolutionPopup : Form
+    {
+        public const int RowH = 36;
+        public const int Pad = 6;
+        private readonly ResolutionDropdown _owner;
+        private int _hover = -1;
+
+        public ResolutionPopup(ResolutionDropdown owner)
+        {
+            _owner = owner;
+            FormBorderStyle = FormBorderStyle.None;
+            StartPosition = FormStartPosition.Manual;
+            ShowInTaskbar = false;
+            BackColor = Color.White;
+            KeyPreview = true;
+            DoubleBuffered = true;
+            SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
+        }
+        protected override CreateParams CreateParams
+        {
+            get
+            {
+                CreateParams cp = base.CreateParams;
+                cp.ClassStyle |= 0x20000; // CS_DROPSHADOW
+                return cp;
+            }
+        }
+        protected override void OnShown(EventArgs e)
+        {
+            base.OnShown(e);
+            using (GraphicsPath p = UiKit.RoundRect(new RectangleF(0, 0, Width, Height), 8f))
+                Region = new Region(p);
+        }
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            UiKit.HiQ(e.Graphics);
+            e.Graphics.Clear(Color.White);
+            using (Pen pen = new Pen(UiKit.GhostBorder, 1f))
+            using (GraphicsPath p = UiKit.RoundRect(new RectangleF(0.5f, 0.5f, Width - 1f, Height - 1f), 8f))
+                e.Graphics.DrawPath(pen, p);
+            using (Font small = UiKit.UIFont(8.5f, FontStyle.Regular))
+            using (Font bold = UiKit.UIFont(10f, FontStyle.Bold))
+            using (Font normal = UiKit.UIFont(10f, FontStyle.Regular))
+            using (Font icon = UiKit.IconFont(9f))
+            {
+                for (int i = 0; i < _owner.Options.Count; i++)
+                {
+                    ResolutionOption o = _owner.Options[i];
+                    Rectangle row = new Rectangle(Pad, Pad + i * RowH, Width - Pad * 2, RowH);
+                    bool sel = i == _owner.SelectedIndex;
+                    bool hov = i == _hover;
+                    if (hov || sel)
+                    {
+                        using (GraphicsPath rp = UiKit.RoundRect(new RectangleF(row.X, row.Y + 1, row.Width, row.Height - 2), 6f))
+                        using (SolidBrush b = new SolidBrush(hov ? UiKit.AccentSoft : Color.FromArgb(246, 249, 253)))
+                            e.Graphics.FillPath(b, rp);
+                    }
+                    using (StringFormat sf = new StringFormat())
+                    {
+                        sf.LineAlignment = StringAlignment.Center;
+                        sf.FormatFlags = StringFormatFlags.NoWrap;
+                        using (SolidBrush b = new SolidBrush(sel ? UiKit.AccentText : UiKit.Text))
+                            e.Graphics.DrawString(o.W + " × " + o.H, sel ? bold : normal, b, new RectangleF(row.X + 10, row.Y, row.Width - 120, row.Height), sf);
+                    }
+                    float right = row.Right - 8;
+                    if (sel)
+                    {
+                        using (StringFormat cf = new StringFormat())
+                        {
+                            cf.Alignment = StringAlignment.Center;
+                            cf.LineAlignment = StringAlignment.Center;
+                            UiKit.DrawCentered(e.Graphics, "\uE73E", icon, UiKit.Accent, new RectangleF(right - 18, row.Y, 18, row.Height), cf);
+                        }
+                        right -= 24;
+                    }
+                    string ratio = ResolutionDropdown.AspectText(o.W, o.H);
+                    if (ratio.Length > 0)
+                    {
+                        using (StringFormat rf = new StringFormat())
+                        {
+                            rf.Alignment = StringAlignment.Far;
+                            rf.LineAlignment = StringAlignment.Center;
+                            rf.FormatFlags = StringFormatFlags.NoWrap;
+                            using (SolidBrush b = new SolidBrush(UiKit.SubText))
+                                e.Graphics.DrawString(ratio, small, b, new RectangleF(right - 52, row.Y, 52, row.Height), rf);
+                        }
+                        right -= 58;
+                    }
+                    if (!string.IsNullOrEmpty(o.Note))
+                    {
+                        SizeF sz = e.Graphics.MeasureString(o.Note, small);
+                        float cw = (float)Math.Ceiling(sz.Width) + 12f;
+                        RectangleF cr = new RectangleF(right - cw, row.Y + (row.Height - 21) / 2f, cw, 21f);
+                        using (GraphicsPath cp = UiKit.RoundRect(cr, 5f))
+                        using (SolidBrush cb = new SolidBrush(UiKit.AccentSoft)) e.Graphics.FillPath(cb, cp);
+                        using (StringFormat csf = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center, FormatFlags = StringFormatFlags.NoWrap })
+                        using (SolidBrush cb = new SolidBrush(UiKit.AccentText))
+                            e.Graphics.DrawString(o.Note, small, cb, cr, csf);
+                    }
+                }
+            }
+        }
+        private int IndexAt(int y)
+        {
+            int i = (y - Pad) / RowH;
+            return (y >= Pad && i >= 0 && i < _owner.Options.Count) ? i : -1;
+        }
+        protected override void OnMouseMove(MouseEventArgs e)
+        {
+            base.OnMouseMove(e);
+            int i = IndexAt(e.Y);
+            if (i != _hover) { _hover = i; Invalidate(); }
+        }
+        protected override void OnMouseLeave(EventArgs e)
+        {
+            base.OnMouseLeave(e);
+            if (_hover != -1) { _hover = -1; Invalidate(); }
+        }
+        protected override void OnMouseDown(MouseEventArgs e)
+        {
+            base.OnMouseDown(e);
+            if (e.Button == MouseButtons.Left)
+            {
+                int i = IndexAt(e.Y);
+                if (i >= 0) { _owner.PickIndex(i); Close(); }
+            }
+        }
+        protected override void OnDeactivate(EventArgs e)
+        {
+            base.OnDeactivate(e);
+            Close();
+        }
+        protected override void OnKeyDown(KeyEventArgs e)
+        {
+            base.OnKeyDown(e);
+            if (e.KeyCode == Keys.Escape) Close();
         }
     }
 }

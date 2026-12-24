@@ -5,6 +5,7 @@ using System.Drawing;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
+using System.ServiceProcess;
 using System.Text;
 using System.Windows.Forms;
 
@@ -689,6 +690,7 @@ namespace HZHouse
                 }
                 object childValue = true;
                 ((IMsRdpExtendedSettings)_rdp.Ocx).put_Property("ConnectToChildSession", ref childValue);
+                LogRdpPreflight();
                 Log("connecting to child session, server=localhost, user=" + AccountName());
                 ocx.Connect();
                 _poll.Start();
@@ -702,6 +704,49 @@ namespace HZHouse
                 _placeholder.Text = "连接失败：\r\n" + ex.Message + "\r\n\r\n请确认密码正确、没有其他虚拟桌面占用，并查看日志。";
                 FailConnect("连接失败：" + ex.Message + "（详情见 HZHouse.log）");
             }
+        }
+
+        // 连接前把判断 516 需要的环境信息写进日志：系统版本、TermService 状态、远程桌面开关/端口、3389 是否能连上
+        private static bool TcpProbe(string host, int port, int timeoutMs)
+        {
+            try
+            {
+                using (System.Net.Sockets.TcpClient c = new System.Net.Sockets.TcpClient())
+                {
+                    IAsyncResult ar = c.BeginConnect(host, port, null, null);
+                    if (!ar.AsyncWaitHandle.WaitOne(timeoutMs)) return false;
+                    c.EndConnect(ar);
+                    return c.Connected;
+                }
+            }
+            catch { return false; }
+        }
+
+        private void LogRdpPreflight()
+        {
+            try
+            {
+                string os = "?", build = "?", deny = "?", port = "?";
+                try
+                {
+                    os = Convert.ToString(Microsoft.Win32.Registry.GetValue(@"HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows NT\CurrentVersion", "ProductName", "?"));
+                    build = Convert.ToString(Microsoft.Win32.Registry.GetValue(@"HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows NT\CurrentVersion", "CurrentBuild", "?"));
+                    deny = Convert.ToString(Microsoft.Win32.Registry.GetValue(@"HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Control\Terminal Server", "fDenyTSConnections", "?"));
+                    port = Convert.ToString(Microsoft.Win32.Registry.GetValue(@"HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp", "PortNumber", "?"));
+                }
+                catch { }
+                string svc = "?";
+                try
+                {
+                    using (ServiceController sc = new ServiceController("TermService"))
+                        svc = sc.Status.ToString() + "/" + sc.StartType.ToString();
+                }
+                catch (Exception ex) { svc = "err:" + ex.Message; }
+                bool p4 = TcpProbe("127.0.0.1", 3389, 700);
+                bool p6 = TcpProbe("::1", 3389, 700);
+                Log("rdp preflight: os=" + os + " build=" + build + " TermService=" + svc + " fDenyTSConnections=" + deny + " RDP-Tcp PortNumber=" + port + " tcp127=" + p4 + " tcp6=" + p6);
+            }
+            catch { }
         }
 
         internal void FailConnect(string msg)
@@ -727,6 +772,13 @@ namespace HZHouse
                 case 3591: return "Windows 账户已过期。";
                 case 3847: return "Windows 密码已过期，需要先在主机上修改密码。";
                 case 4615: return "Windows 要求修改密码后才能登录。";
+                case 516: return "连不上本机的远程桌面服务（错误 516：本机 3389 端口没有在监听）。\r\n\r\n请按顺序检查：\r\n1. 设置 → 系统 → 远程桌面：确认“启用远程桌面”已打开；\r\n2. 打开“服务”(services.msc)：找到 Remote Desktop Services (TermService)，应为“正在运行”，没有就启动它或重启电脑；\r\n3. 仍不行：检查 360/火绒等安全软件是否拦截了 3389，或远程桌面端口是否被改过。\r\n\r\n详情见 HZHouse.log。";
+                case 264:
+                case 1796: return "连接本机远程桌面服务超时（错误 " + reason + "）。请确认 设置 → 系统 → 远程桌面 已打开、Remote Desktop Services (TermService) 正在运行，然后重试。";
+                case 520: return "找不到本机地址 localhost（错误 520）。请检查 C:\\Windows\\System32\\drivers\\etc\\hosts 是否屏蔽了 localhost。";
+                case 772:
+                case 1028:
+                case 2308: return "和本机远程桌面服务的连接被中断（错误 " + reason + "）。请重试；多次出现请检查防火墙/安全软件是否拦截了远程桌面。";
                 default: return "连接失败（原因代码 " + reason + "）。请确认密码正确；详细错误见 HZHouse.log。";
             }
         }
@@ -806,6 +858,18 @@ namespace HZHouse
                     {
                         if (Visible) Hide();
                         Home.NotifyDisconnected(msg, wasConnecting);
+                    }
+                    if (wasConnecting && _selftestDir == null && _autoConnectDir == null)
+                    {
+                        int rr = _disconnectReason;
+                        if (rr == 516 || rr == 264 || rr == 1796 || rr == 520 || rr == 772 || rr == 1028 || rr == 2308)
+                        {
+                            try
+                            {
+                                MessageBox.Show(Home != null ? (IWin32Window)Home : (IWin32Window)this, "连不上虚拟桌面。\r\n\r\n" + msg, "洪宰妙妙屋 — 连接失败", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                            }
+                            catch { }
+                        }
                     }
                 }
             }
@@ -913,7 +977,7 @@ namespace HZHouse
             get
             {
                 Version v = typeof(ChildForm).Assembly.GetName().Version;
-                if (v == null) return "v1.1.7";
+                if (v == null) return "v1.1.8";
                 return "v" + v.Major + "." + v.Minor + "." + v.Build;
             }
         }

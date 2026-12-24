@@ -23,6 +23,7 @@ $cscArgs = @(
     '/r:System.Drawing.dll',
     '/r:System.Windows.Forms.dll',
     '/r:System.Security.dll',
+    '/r:System.ServiceProcess.dll',
     '/r:Microsoft.CSharp.dll',
     "/win32manifest:$manifest",
     "/win32icon:$icon",
