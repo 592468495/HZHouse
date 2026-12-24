@@ -711,7 +711,9 @@ namespace HZHouse
             {
                 if (_resSyncing) return;
                 ResolutionOption opt = _resCombo.Selected;
-                if (opt != null) SelectResolution(opt.W, opt.H);
+                if (opt == null) return;
+                if (opt.Custom) { BeginInvoke(new MethodInvoker(OpenCustomResolutionDialog)); return; }
+                SelectResolution(opt.W, opt.H);
             };
             c1.Controls.Add(_resCombo);
             Label lres = MakeLabel("按本机屏幕 " + sw + "×" + sh + " 筛选 · 只列常用分辨率", 8.4f, FontStyle.Regular, UiKit.SubText);
@@ -970,8 +972,8 @@ namespace HZHouse
                 new int[] { 1024, 768 }, new int[] { 1280, 720 }, new int[] { 1280, 800 }, new int[] { 1280, 1024 },
                 new int[] { 1366, 768 }, new int[] { 1440, 900 }, new int[] { 1600, 900 }, new int[] { 1600, 1200 },
                 new int[] { 1680, 1050 }, new int[] { 1920, 1080 }, new int[] { 1920, 1200 }, new int[] { 2048, 1152 },
-                new int[] { 2560, 1440 }, new int[] { 2560, 1600 }, new int[] { 2880, 1620 }, new int[] { 3200, 1800 },
-                new int[] { 3440, 1440 }, new int[] { 3840, 2160 }
+                new int[] { 2560, 1080 }, new int[] { 2560, 1440 }, new int[] { 2560, 1600 }, new int[] { 2880, 1620 },
+                new int[] { 3200, 1800 }, new int[] { 3440, 1440 }, new int[] { 3840, 1080 }, new int[] { 3840, 2160 }
             };
             foreach (int[] r in commons)
             {
@@ -986,7 +988,34 @@ namespace HZHouse
                 if (c != 0) return c;
                 return a.W.CompareTo(b.W);
             });
+            list.Add(new ResolutionOption { Custom = true }); // 最后一项：自定义分辨率…
             return list;
+        }
+
+        private void OpenCustomResolutionDialog()
+        {
+            RefreshResolutionSelection(); // 先还原成当前分辨率，等用户在对话框里确认
+            using (CustomResolutionDialog dlg = new CustomResolutionDialog(_main.ResWidth, _main.ResHeight))
+            {
+                if (dlg.ShowDialog(this) != DialogResult.OK) return;
+                int w = dlg.WidthValue, h = dlg.HeightValue;
+                ResolutionOption opt = null;
+                for (int i = 0; i < _resCombo.Options.Count; i++)
+                {
+                    ResolutionOption o = _resCombo.Options[i];
+                    if (!o.Custom && o.W == w && o.H == h) { opt = o; break; }
+                }
+                if (opt == null)
+                {
+                    opt = new ResolutionOption { W = w, H = h, Note = "自定义" };
+                    // 插到“自定义…”项之前，按面积排序
+                    int idx = _resCombo.Options.Count - 1;
+                    while (idx > 0 && !_resCombo.Options[idx - 1].Custom && _resCombo.Options[idx - 1].W * _resCombo.Options[idx - 1].H > w * h) idx--;
+                    _resCombo.Options.Insert(idx, opt);
+                }
+                SelectResolution(w, h);
+                RefreshResolutionSelection();
+            }
         }
 
         private static List<string> HotkeyParts(Hotkey hk)
@@ -1116,7 +1145,8 @@ namespace HZHouse
     internal sealed class ResolutionOption
     {
         public int W, H;
-        public string Note; // 例如 "本机屏幕" / "当前设置"
+        public string Note; // 例如 "本机屏幕" / "当前设置" / "自定义"
+        public bool Custom; // 列表最后一项“自定义分辨率…”
     }
 
     internal sealed class ResolutionDropdown : Control
@@ -1182,7 +1212,7 @@ namespace HZHouse
                 using (Pen pen = new Pen(active ? UiKit.Accent : UiKit.GhostBorder, 1f)) e.Graphics.DrawPath(pen, p);
             }
             ResolutionOption o = Selected;
-            string main = o != null ? (o.W + " × " + o.H) : "选择分辨率";
+            string main = o == null ? "选择分辨率" : (o.Custom ? "自定义分辨率…" : (o.W + " × " + o.H));
             using (StringFormat sf = new StringFormat())
             {
                 sf.LineAlignment = StringAlignment.Center;
@@ -1197,7 +1227,7 @@ namespace HZHouse
                 cf.LineAlignment = StringAlignment.Center;
                 UiKit.DrawCentered(e.Graphics, "\uE70D", icon, active ? UiKit.Accent : UiKit.SubText, new RectangleF(Width - 32, 0, 20, Height), cf);
             }
-            if (o != null)
+            if (o != null && !o.Custom)
             {
                 using (Font small = UiKit.UIFont(8.5f, FontStyle.Regular))
                 {
@@ -1325,6 +1355,23 @@ namespace HZHouse
                     Rectangle row = new Rectangle(Pad, Pad + i * RowH, Width - Pad * 2, RowH);
                     bool sel = i == _owner.SelectedIndex;
                     bool hov = i == _hover;
+                    if (o.Custom)
+                    {
+                        using (Pen sep = new Pen(UiKit.Divider, 1f)) e.Graphics.DrawLine(sep, row.X + 8, row.Y + 1, row.Right - 8, row.Y + 1);
+                        if (hov)
+                        {
+                            using (GraphicsPath rp = UiKit.RoundRect(new RectangleF(row.X, row.Y + 2, row.Width, row.Height - 3), 6f))
+                            using (SolidBrush b = new SolidBrush(UiKit.AccentSoft)) e.Graphics.FillPath(b, rp);
+                        }
+                        using (StringFormat sf0 = new StringFormat())
+                        {
+                            sf0.LineAlignment = StringAlignment.Center;
+                            sf0.FormatFlags = StringFormatFlags.NoWrap;
+                            using (SolidBrush b = new SolidBrush(hov ? UiKit.AccentText : UiKit.SubText))
+                                e.Graphics.DrawString("＋ 自定义分辨率…", normal, b, new RectangleF(row.X + 10, row.Y, row.Width - 20, row.Height), sf0);
+                        }
+                        continue;
+                    }
                     if (hov || sel)
                     {
                         using (GraphicsPath rp = UiKit.RoundRect(new RectangleF(row.X, row.Y + 1, row.Width, row.Height - 2), 6f))
@@ -1410,6 +1457,115 @@ namespace HZHouse
         {
             base.OnKeyDown(e);
             if (e.KeyCode == Keys.Escape) Close();
+        }
+    }
+
+    // 自定义分辨率对话框：宽 640–7680、高 480–4320
+    internal sealed class CustomResolutionDialog : Form
+    {
+        private readonly TextBox _wBox, _hBox;
+        public int WidthValue, HeightValue;
+
+        public CustomResolutionDialog(int curW, int curH)
+        {
+            Text = "自定义分辨率";
+            FormBorderStyle = FormBorderStyle.FixedDialog;
+            StartPosition = FormStartPosition.CenterParent;
+            MaximizeBox = false;
+            MinimizeBox = false;
+            ShowInTaskbar = false;
+            ClientSize = new Size(420, 250);
+            BackColor = Color.White;
+            Font = UiKit.UIFont(9.5f, FontStyle.Regular);
+            KeyPreview = true;
+
+            Label t = new Label();
+            t.Text = "自定义虚拟桌面分辨率";
+            t.Font = UiKit.UIFont(13f, FontStyle.Bold);
+            t.ForeColor = UiKit.Text;
+            t.AutoSize = true;
+            t.Location = new Point(24, 20);
+            Controls.Add(t);
+            Label s = new Label();
+            s.Text = "宽 640–7680、高 480–4320 的整数（像素）；已连接时确定后会询问是否立即重新连接。";
+            s.Font = UiKit.UIFont(8.5f, FontStyle.Regular);
+            s.ForeColor = UiKit.SubText;
+            s.AutoSize = true;
+            s.MaximumSize = new Size(372, 0);
+            s.Location = new Point(24, 50);
+            Controls.Add(s);
+
+            Label lw = new Label();
+            lw.Text = "宽度 (px)";
+            lw.AutoSize = true;
+            lw.Location = new Point(24, 92);
+            lw.ForeColor = UiKit.Text;
+            lw.Font = UiKit.UIFont(10f, FontStyle.Bold);
+            Controls.Add(lw);
+            _wBox = new TextBox();
+            _wBox.Location = new Point(24, 118);
+            _wBox.Size = new Size(150, 32);
+            _wBox.Font = UiKit.UIFont(12f, FontStyle.Bold);
+            _wBox.TextAlign = HorizontalAlignment.Center;
+            _wBox.Text = curW.ToString();
+            Controls.Add(_wBox);
+            Label lx = new Label();
+            lx.Text = "×";
+            lx.AutoSize = true;
+            lx.Location = new Point(190, 124);
+            lx.ForeColor = UiKit.SubText;
+            lx.Font = UiKit.UIFont(12f, FontStyle.Regular);
+            Controls.Add(lx);
+            Label lh = new Label();
+            lh.Text = "高度 (px)";
+            lh.AutoSize = true;
+            lh.Location = new Point(228, 92);
+            lh.ForeColor = UiKit.Text;
+            lh.Font = UiKit.UIFont(10f, FontStyle.Bold);
+            Controls.Add(lh);
+            _hBox = new TextBox();
+            _hBox.Location = new Point(228, 118);
+            _hBox.Size = new Size(150, 32);
+            _hBox.Font = UiKit.UIFont(12f, FontStyle.Bold);
+            _hBox.TextAlign = HorizontalAlignment.Center;
+            _hBox.Text = curH.ToString();
+            Controls.Add(_hBox);
+
+            PillButton ok = new PillButton("确定", PillButton.Style.Primary, 100, 34);
+            ok.Location = new Point(ClientSize.Width - 24 - 100, 194);
+            ok.Click += delegate { TryAccept(); };
+            Controls.Add(ok);
+            PillButton cancel = new PillButton("取消", PillButton.Style.Ghost, 80, 34);
+            cancel.Location = new Point(ClientSize.Width - 24 - 100 - 8 - 80, 194);
+            cancel.Click += delegate { DialogResult = DialogResult.Cancel; Close(); };
+            Controls.Add(cancel);
+
+            _wBox.KeyDown += delegate(object sender, KeyEventArgs e) { if (e.KeyCode == Keys.Enter) { TryAccept(); e.Handled = true; } };
+            _hBox.KeyDown += delegate(object sender, KeyEventArgs e) { if (e.KeyCode == Keys.Enter) { TryAccept(); e.Handled = true; } };
+        }
+
+        private void TryAccept()
+        {
+            int w, h;
+            if (!int.TryParse(_wBox.Text.Trim(), out w) || w < 640 || w > 7680)
+            {
+                MessageBox.Show(this, "宽度需要是 640–7680 之间的整数。", "自定义分辨率", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                _wBox.Focus(); _wBox.SelectAll(); return;
+            }
+            if (!int.TryParse(_hBox.Text.Trim(), out h) || h < 480 || h > 4320)
+            {
+                MessageBox.Show(this, "高度需要是 480–4320 之间的整数。", "自定义分辨率", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                _hBox.Focus(); _hBox.SelectAll(); return;
+            }
+            WidthValue = w; HeightValue = h;
+            DialogResult = DialogResult.OK;
+            Close();
+        }
+
+        protected override void OnKeyDown(KeyEventArgs e)
+        {
+            base.OnKeyDown(e);
+            if (e.KeyCode == Keys.Escape) { DialogResult = DialogResult.Cancel; Close(); }
         }
     }
 }

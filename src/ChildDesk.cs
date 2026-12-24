@@ -977,7 +977,7 @@ namespace HZHouse
             get
             {
                 Version v = typeof(ChildForm).Assembly.GetName().Version;
-                if (v == null) return "v1.1.8";
+                if (v == null) return "v1.1.9";
                 return "v" + v.Major + "." + v.Minor + "." + v.Build;
             }
         }
